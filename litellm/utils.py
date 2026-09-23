@@ -11985,6 +11985,14 @@ class ProviderConfigManager:
             from litellm.llms.volcengine.videos.transformation import VolcEngineVideoConfig
 
             return VolcEngineVideoConfig()
+        elif LlmProviders.BYTEPLUS == provider:
+            from litellm.llms.byteplus.videos.transformation import BytePlusVideoConfig
+
+            return BytePlusVideoConfig()
+        elif LlmProviders.OPENROUTER == provider:
+            from litellm.llms.openrouter.videos.transformation import OpenRouterVideoConfig
+
+            return OpenRouterVideoConfig()
         return None
 
     @staticmethod
