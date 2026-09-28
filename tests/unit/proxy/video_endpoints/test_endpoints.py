@@ -41,6 +41,7 @@ import litellm.proxy.video_endpoints.endpoints as endpoints
 from litellm.proxy._types import UserAPIKeyAuth
 from litellm.proxy.common_request_processing import ProxyBaseLLMRequestProcessing
 from litellm.proxy.utils import ProxyLogging
+from litellm.proxy.video_endpoints.utils import encode_video_id_in_response, video_model_group
 from litellm.router import Router
 from litellm.types.videos.main import VideoObject
 from litellm.types.videos.utils import (
@@ -901,3 +902,48 @@ async def test_extension__restamps_new_video_id_with_source_model_id(harness: Ha
     resp: Final = await call_extension(harness, body={"prompt": "continue", "video": {"id": AZURE_VIDEO_ID}})
 
     _assert_id_resolves_to_deployment(resp)
+
+
+# =========================================================================== #
+#   Fork: a video id names the deployment that created the job               #
+# =========================================================================== #
+# OpenRouter's minimax/hailuo-3 is also the model of a direct MiniMax row, so the
+# provider's model name alone routes an OpenRouter job's status check to MiniMax.
+
+
+def _openrouter_and_minimax_share_hailuo() -> Router:
+    return Router(
+        model_list=[
+            {
+                "model_name": "minimax/hailuo-3",
+                "litellm_params": {"model": "minimax/MiniMax-H3", "api_key": "k"},
+                "model_info": {"id": "dep-minimax"},
+            },
+            {
+                "model_name": "openrouter/minimax/hailuo-3",
+                "litellm_params": {"model": "openrouter/minimax/hailuo-3", "api_key": "k"},
+                "model_info": {"id": "dep-openrouter"},
+            },
+        ]
+    )
+
+
+def test_video_id__routes_an_openrouter_job_to_the_openrouter_deployment() -> None:
+    router: Final = _openrouter_and_minimax_share_hailuo()
+    # The fork's OpenRouter adapter leaves the model out of the id; create passes the requested group.
+    created: Final = VideoObject(id=encode_video_id_with_provider("gen-1", "openrouter", None), object="video", status="queued")
+    created.hidden_params = {"model_id": "dep-openrouter"}
+
+    returned: Final = encode_video_id_in_response(created, "openrouter", "openrouter/minimax/hailuo-3")
+
+    assert isinstance(returned, VideoObject)
+    decoded: Final = decode_video_id_with_provider(returned.id)
+    assert decoded.get("deployment_id") == "dep-openrouter"
+    assert video_model_group(decoded, router) == "openrouter/minimax/hailuo-3"
+
+
+def test_video_id__an_id_issued_on_v1_108_still_names_its_deployment() -> None:
+    # directive/v1.108 wrote the deployment id into model_id and had no deployment_id field.
+    issued: Final = decode_video_id_with_provider(encode_video_id_with_provider("gen-1", "openrouter", "dep-openrouter"))
+
+    assert video_model_group(issued, _openrouter_and_minimax_share_hailuo()) == "openrouter/minimax/hailuo-3"

@@ -49,6 +49,8 @@ class TestOpenRouterVideoTransformation:
         decoded = decode_video_id_with_provider(video.id)
         assert decoded.get("custom_llm_provider") == "openrouter"
         assert decoded.get("video_id") == "job-abc123"
+        # OpenRouter's catalog name is not written into the id: the proxy stamps the requested group.
+        assert not decoded.get("model_id")
         assert video.usage == {}
 
     def test_completed_status_reports_usage_cost(self) -> None:

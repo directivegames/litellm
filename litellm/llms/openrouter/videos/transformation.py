@@ -4,6 +4,8 @@ Callers: ProviderConfigManager.get_provider_video_config.
 OpenRouterVideoConfig, openrouter_completed_cost.
 
 The upstream model stays the OpenRouter catalog name, such as minimax/hailuo-3.
+Video ids carry no model: that catalog name can also be a direct deployment's group (minimax/hailuo-3
+is MiniMax's own row too), so the proxy stamps the group the caller asked for and the deployment instead.
 Cost is the completed job's usage.cost. Create does not bill.
 """
 
@@ -17,6 +19,7 @@ from litellm.llms.openai.videos.transformation import OpenAIVideoConfig
 from litellm.secret_managers.main import get_secret_str
 from litellm.types.router import GenericLiteLLMParams
 from litellm.types.videos.main import VideoCreateOptionalRequestParams, VideoObject
+from litellm.types.videos.utils import encode_video_id_with_provider
 
 _DEFAULT_API_BASE: Final = "https://openrouter.ai/api/v1"
 _FORWARDED: Final = (
@@ -119,9 +122,13 @@ class OpenRouterVideoConfig(OpenAIVideoConfig):
             model=model,
             raw_response=_normalized(raw_response),
             logging_obj=logging_obj,
-            custom_llm_provider=custom_llm_provider,
+            custom_llm_provider=None,
             request_data=request_data,
         )
+        # No model in the id: the proxy's encode_video_id_in_response fills in the requested group, which a
+        # status check routes by. OpenRouter's own name would route to a direct row of the same name.
+        if custom_llm_provider and video.id:
+            video.id = encode_video_id_with_provider(video.id, custom_llm_provider, None)
         # Create has no finished price. Leave usage empty so this call is not billed.
         video.usage = {}
         return video
