@@ -13,6 +13,7 @@ import { copyToClipboard, getSpendString } from "@/utils/dataUtils";
 
 import { getProviderLogoAndName } from "../../provider_info_helpers";
 import { getBatchIdFromRequestId, getBatchRequestCounts, isBatchCallType } from "../batchLogUtils";
+import { getVideoIdFromCostRequestId } from "../videoLogUtils";
 import type { LogEntry } from "../types";
 import { customerLogIdentity } from "../customerIdentity";
 import { AGENT_CALL_TYPES, MCP_CALL_TYPES } from "../constants";
@@ -194,6 +195,15 @@ export const getRequestLogsTableColumns = (
               tooltip={t("logs.request.columns.batchTooltip", { batchId, requestId: log.request_id })}
             />
             <span className="text-[10px] text-muted-foreground">{t("logs.request.columns.batchCost")}</span>
+          </div>
+        );
+      }
+      const videoId = getVideoIdFromCostRequestId(log.call_type, log.request_id);
+      if (videoId) {
+        return (
+          <div className="flex flex-col">
+            <IdCell value={videoId} variant="plain" copyable tooltip={`Video ${videoId} (row: ${log.request_id})`} />
+            <span className="text-[10px] text-muted-foreground">video cost</span>
           </div>
         );
       }
