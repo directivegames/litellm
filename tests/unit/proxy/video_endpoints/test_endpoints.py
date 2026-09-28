@@ -26,9 +26,11 @@ patched with autospec so the real __init__ still stores self.data (captured via 
 mock's call args), and a brand-new kwarg added to this layer surfaces as a failure.
 """
 
+import json
 from contextlib import ExitStack
 from dataclasses import dataclass
 from collections.abc import Awaitable, Callable
+from types import SimpleNamespace
 from typing import Any, Dict, Final, Optional
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -45,6 +47,7 @@ from litellm.proxy.video_endpoints.utils import encode_video_id_in_response, vid
 from litellm.router import Router
 from litellm.types.videos.main import VideoObject
 from litellm.types.videos.utils import (
+    VIDEO_COST_POLL_ID_KEY,
     decode_video_id_with_provider,
     encode_character_id_with_provider,
     encode_video_id_with_provider,
@@ -947,3 +950,30 @@ def test_video_id__an_id_issued_on_v1_108_still_names_its_deployment() -> None:
     issued: Final = decode_video_id_with_provider(encode_video_id_with_provider("gen-1", "openrouter", "dep-openrouter"))
 
     assert video_model_group(issued, _openrouter_and_minimax_share_hailuo()) == "openrouter/minimax/hailuo-3"
+
+
+class _JobTable:
+    def __init__(self) -> None:
+        self.created: list[dict[str, object]] = []
+
+    async def create(self, data: dict[str, object]) -> None:
+        self.created.append(data)
+
+
+@pytest.mark.asyncio
+async def test_generation__stores_the_job_for_the_cost_poller_under_the_id_the_caller_holds(harness: Harness) -> None:
+    video: Final = VideoObject(id=encode_video_id_with_provider("gen-1", "openrouter", None), object="video", status="queued")
+    video.hidden_params = {"model_id": "dep-openrouter", VIDEO_COST_POLL_ID_KEY: "gen-1"}
+    harness.base_process.return_value = video
+    table: Final = _JobTable()
+    prisma: Final = SimpleNamespace(db=SimpleNamespace(litellm_managedobjecttable=table))
+
+    with patch.object(proxy_server, "prisma_client", prisma):  # test-quality-ok: the endpoint's database is this global
+        resp = await call_generation(harness, body={"model": "openrouter/minimax/hailuo-3", "prompt": "x"})
+
+    (row,) = table.created
+    assert row["unified_object_id"] == resp.id
+    assert row["api_key"] == _user().api_key
+    record: Final = json.loads(str(row["file_object"]))
+    # The poller polls the deployment the proxy stamped into the id, not the group the caller asked for.
+    assert (record["poll_video_id"], record["model_id"]) == ("gen-1", "dep-openrouter")

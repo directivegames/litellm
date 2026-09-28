@@ -15,7 +15,11 @@ import litellm
 from litellm._internal_context import reporting_nested_tool_call_failure
 from litellm._logging import verbose_proxy_logger
 from litellm.caching.redis_batch import flush_post_call_redis_batches
-from litellm.constants import BACKGROUND_INTERACTION_COST_POLLING_ENABLED, BILLED_RETRY_ATTEMPT_METADATA_KEY
+from litellm.constants import (
+    BACKGROUND_INTERACTION_COST_POLLING_ENABLED,
+    BILLED_RETRY_ATTEMPT_METADATA_KEY,
+    INTERNAL_CALL_ORIGIN_METADATA_KEY,
+)
 from litellm.integrations.custom_logger import CustomLogger
 from litellm.litellm_core_utils.batch_utils import defers_batch_cost, repeat_poll_cost
 from litellm.litellm_core_utils.core_helpers import (
@@ -98,6 +102,7 @@ from litellm.types.proxy.auth.user_api_key_auth import committed_budget_spend_of
 from litellm.types.proxy.carried_budget_state import EntitySpendCounterKeys
 from litellm.types.router import Deployment
 from litellm.types.utils import (
+    BACKGROUND_VIDEO_COST_POLL_CALL_ORIGIN,
     CallTypes,
     StandardLoggingPayload,
 )
@@ -244,6 +249,10 @@ def _failure_snapshot_with_guardrails_recorded_after_it(
     ):
         return None
     return {**failure_snapshot, "guardrail_information": recorded_guardrail_information}
+
+
+def _is_video_cost_poll(metadata: Mapping[str, object]) -> bool:
+    return metadata.get(INTERNAL_CALL_ORIGIN_METADATA_KEY) == BACKGROUND_VIDEO_COST_POLL_CALL_ORIGIN
 
 
 def _guardrail_info_lifted_from_litellm_metadata(
@@ -1038,12 +1047,17 @@ class _ProxyDBLogger(CustomLogger):
             litellm_params: Final = kwargs.get("litellm_params", {}) or {}
             end_user_id: Final = get_end_user_id_for_cost_tracking(litellm_params)
             metadata = get_litellm_metadata_from_kwargs(kwargs=kwargs)
+            # The video cost poller logs a finished job long after its create, with the
+            # identity recorded at create, like CheckBatchCost.
+            video_cost_poll: Final = _is_video_cost_poll(metadata)  # pyright: ignore[reportUnknownArgumentType]  # metadata is a bare dict upstream
             # Only fetch key details when user_id wasn't already populated (e.g. direct MCP REST calls).
             # Avoids a cache/DB lookup on every normal LLM request.
             if metadata.get("user_api_key") and not metadata.get("user_api_key_user_id"):
                 metadata = await ProxyDBLogger._enrich_failure_metadata_with_key_info(  # rebind-ok: enriched metadata replaces the original
                     metadata=metadata,
-                    resolve_missing_key_identity=str(kwargs.get("call_type")) not in _CAPTURED_IDENTITY_CALL_TYPES,
+                    resolve_missing_key_identity=(
+                        str(kwargs.get("call_type")) not in _CAPTURED_IDENTITY_CALL_TYPES and not video_cost_poll
+                    ),
                 )
                 _write_spend_metadata_to_kwargs(kwargs=kwargs, metadata=metadata)
             budget_reservation: Final = _get_budget_reservation_from_metadata(metadata=metadata)
@@ -1119,6 +1133,7 @@ class _ProxyDBLogger(CustomLogger):
                     app_id=_tracked_app_id(
                         metadata,  # pyright: ignore[reportUnknownArgumentType]  # validated legacy callback metadata
                     ),
+                    background_cost_poll=video_cost_poll,
                 ):
                     ## UPDATE DATABASE
                     charged_cost: Final = await _charge_request_cost(
@@ -1447,6 +1462,7 @@ def _should_track_cost_callback(
     call_type: str | None = None,
     agent_id: str | None = None,
     app_id: str | None = None,
+    background_cost_poll: bool = False,
 ) -> bool:
     """
     Determine if the cost callback should be tracked based on the kwargs
@@ -1456,7 +1472,8 @@ def _should_track_cost_callback(
     requests still forward real provider traffic that operators expect to see
     in request/usage logs, so they are tracked even when unauthenticated.
     The same reasoning applies to a completed managed batch's cost event
-    (see _UNATTRIBUTED_TRACKABLE_CALL_TYPES).
+    (see _UNATTRIBUTED_TRACKABLE_CALL_TYPES), and to a finished video job the
+    video cost poller bills (background_cost_poll).
     """
 
     # don't run track cost callback if user opted into disabling spend
@@ -1472,7 +1489,7 @@ def _should_track_cost_callback(
         or end_user_id is not None
     ):
         return True
-    return call_type in _UNATTRIBUTED_TRACKABLE_CALL_TYPES
+    return background_cost_poll or call_type in _UNATTRIBUTED_TRACKABLE_CALL_TYPES
 
 
 def _metadata_keys(metadata: object) -> tuple[str, ...]:
