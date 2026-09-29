@@ -375,6 +375,13 @@ def backend_serves_chat_completions(shared_model_info: Mapping[str, object]) -> 
     return "/v1/chat/completions" in supported_endpoints
 
 
+BRIDGE_REASONING_SUMMARY_KEY: Final = "bridge_reasoning_summary"
+"""Fork. In a deployment's ``model_info``, ``true`` opts that deployment into the effort-only reasoning
+bridge. In the model_info ``responses_api_bridge_check`` returns, it marks a call that bridge took, which
+must request ``BRIDGE_REASONING_SUMMARY`` because the caller sent none."""
+BRIDGE_REASONING_SUMMARY: Final = "auto"
+
+
 def chat_target_accepts_reasoning_summary(model: str, custom_llm_provider: str | None) -> bool:
     try:
         local_model, provider, _, _ = get_llm_provider(model=model, custom_llm_provider=custom_llm_provider)
@@ -454,6 +461,14 @@ def responses_api_bridge_check(
     # default is not "none". Custom OpenAI-compatible endpoints keep unset effort on chat.
     # Foundry uses its separate measured boundaries. Custom-only tools remain chat-native;
     # reasoning summaries and tool_search retain their independent Responses requirements.
+    # Fork: on a deployment whose model_info opts in (``BRIDGE_REASONING_SUMMARY_KEY: true``), every
+    # gpt-5-family name with an explicit ``reasoning_effort`` other than ``"none"``, no tools at all,
+    # against an endpoint known to serve /responses, is bridged. Opt-in, so upstream's chat handling of
+    # reasoning objects stays the default. Chat Completions
+    # accepts the effort and returns the answer with no reasoning trace, so the Responses reasoning
+    # summary is what fills the chat message. The bridge asks for ``summary="auto"`` on this arm
+    # (``BRIDGE_REASONING_SUMMARY_KEY``) because an unrequested summary comes back empty. Any tool
+    # keeps its existing arm, and ``reasoning_effort`` ``"none"`` stays on chat.
     has_function_tool: Final = any(
         (
             tool.get("type") == "function" and (isinstance(tool.get("function"), dict) or "name" in tool)
@@ -519,6 +534,14 @@ def responses_api_bridge_check(
             )
         )
     )
+    bridges_for_reasoning_trace: Final = (
+        deployment_model_info is not None
+        and deployment_model_info.get(BRIDGE_REASONING_SUMMARY_KEY) is True
+        and reasoning_effort is not None
+        and requested_effort != "none"
+        and not tools
+        and on_constraint_enforcing_endpoint
+    )
     if (
         (custom_llm_provider in ("openai", "azure") or on_foundry_openai_endpoint or on_mantle_responses_endpoint)
         and model_info.get("mode") != "responses"
@@ -533,10 +556,13 @@ def responses_api_bridge_check(
             or chat_rejects_function_tools
             or (carries_tool_search and on_constraint_enforcing_endpoint)
             or (web_search_options is not None and on_mantle_responses_endpoint)
+            or (bridges_for_reasoning_trace and custom_llm_provider in ("openai", "azure"))
         )
     ):
         model_info["mode"] = "responses"
         model = model.replace("responses/", "")
+        if bridges_for_reasoning_trace:
+            model_info[BRIDGE_REASONING_SUMMARY_KEY] = BRIDGE_REASONING_SUMMARY
 
     return model_info, model
 

@@ -426,6 +426,50 @@ def _build_reasoning_item(
     }
 
 
+def _capture_reasoning_output_item(item: Mapping[str, object]) -> tuple[_BuiltReasoningItem, str]:
+    """The reasoning item to replay, and its readable text for a chat message.
+
+    Content text wins, then summary text. An empty string is kept: chat clients drop
+    the field only when it is missing, and a reasoning item with no readable text
+    still has to show that it was there.
+    """
+    from litellm.responses.litellm_completion_transformation.transformation import (
+        LiteLLMCompletionResponsesConfig,
+    )
+
+    item_id: Final = item.get("id")
+    encrypted_content: Final = item.get("encrypted_content")
+    summary_raw: Final = item.get("summary")
+    built: Final = _build_reasoning_item(
+        item_id=item_id if isinstance(item_id, str) else "",
+        encrypted_content=encrypted_content if isinstance(encrypted_content, str) else None,
+        summary_raw=(
+            cast("list[object]", summary_raw)  # cast-ok: untyped Responses output item json
+            if isinstance(summary_raw, list)
+            else None
+        ),
+    )
+    content_text: Final = LiteLLMCompletionResponsesConfig._reasoning_text_from_content(item)  # pyright: ignore[reportPrivateUsage]  # the Responses-side reader of reasoning content blocks
+    return built, content_text or " ".join(part["text"] for part in built["summary"] if part.get("text"))
+
+
+def _apply_pending_reasoning(
+    choice: "Choices",
+    reasoning_content: str | None,
+    pending_reasoning_items: Sequence[_BuiltReasoningItem],
+) -> None:
+    if reasoning_content is None:
+        return
+    message: Final = choice.message
+    if getattr(message, "reasoning_content", None) is None:
+        message.reasoning_content = reasoning_content
+    if pending_reasoning_items and not getattr(message, "reasoning_items", None):
+        message.reasoning_items = cast(  # cast-ok: the built items have the ChatCompletionReasoningItem fields
+            list[ChatCompletionReasoningItem],
+            list(pending_reasoning_items),
+        )
+
+
 def _reasoning_item_from_output_item(item: object) -> _BuiltReasoningItem | None:
     from openai.types.responses import ResponseReasoningItem
 
@@ -782,6 +826,13 @@ def _shifted_annotations(messages: Sequence["Message"], offsets: Sequence[int]) 
             yield _shift_annotation(annotation, offset)
 
 
+def _folded_reasoning_content(reasoning_contents: Sequence[str | None]) -> str | None:
+    """None only when no reasoning item was seen: chat clients read a missing field as no reasoning."""
+    if all(value is None for value in reasoning_contents):
+        return None
+    return " ".join(value for value in reasoning_contents if value)
+
+
 def _fold_choices_into_one(
     choices: Sequence["Choices"],
     tool_calls: Sequence[Mapping[str, object]],
@@ -813,7 +864,7 @@ def _fold_choices_into_one(
             content="".join(texts) if messages else None,
             annotations=list(annotations) or None,
             tool_calls=list(tool_calls) or None,
-            reasoning_content=" ".join(value for value in reasoning_contents if value) or None,
+            reasoning_content=_folded_reasoning_content(reasoning_contents),
             reasoning_items=_as_chat_reasoning_items(reasoning_items),
             provider_specific_fields=_tool_search_provider_fields(tool_search_items),
         ),
@@ -1182,7 +1233,8 @@ class LiteLLMResponsesTransformationHandler(CompletionTransformationBridge):
 
         item_type: Final = item.get("type")
 
-        # Ignore reasoning items for now
+        # Captured in _convert_response_output_to_choices before this callback.
+        # A direct call still drops the item rather than emitting an empty choice.
         if item_type == "reasoning":
             return None, index
 
@@ -1675,6 +1727,15 @@ class LiteLLMResponsesTransformationHandler(CompletionTransformationBridge):
         index = 0
         reasoning_content: str | None = None
         pending_reasoning_items: tuple[_BuiltReasoningItem, ...] = ()
+        pending_reasoning_texts: tuple[str, ...] = ()
+        keeps_earlier_reasoning: Final = replay_openai_history or keeps_every_reasoning_item
+
+        def capture_reasoning(raw: Mapping[str, object]) -> None:
+            nonlocal pending_reasoning_items, pending_reasoning_texts, reasoning_content
+            built, text = _capture_reasoning_output_item(raw)
+            pending_reasoning_items = (*(pending_reasoning_items if keeps_earlier_reasoning else ()), built)
+            pending_reasoning_texts = (*(pending_reasoning_texts if keeps_earlier_reasoning else ()), text)
+            reasoning_content = " ".join(value for value in pending_reasoning_texts if value)
 
         # Collect all tool calls to put them in a single choice
         # (Chat Completions API expects all tool calls in one message)
@@ -1683,19 +1744,7 @@ class LiteLLMResponsesTransformationHandler(CompletionTransformationBridge):
 
         for item in output_items:
             if isinstance(item, ResponseReasoningItem):
-                pending_reasoning_items = (
-                    *(pending_reasoning_items if replay_openai_history or keeps_every_reasoning_item else ()),
-                    _build_reasoning_item(
-                        item_id=item.id,
-                        encrypted_content=getattr(item, "encrypted_content", None),
-                        summary_raw=item.summary,
-                    ),
-                )
-                reasoning_content = " ".join(
-                    s["text"]
-                    for s in chain.from_iterable(built["summary"] for built in pending_reasoning_items)
-                    if s.get("text")
-                )
+                capture_reasoning(item.model_dump())
 
             elif isinstance(item, ResponseOutputMessage):
                 for content in item.content:
@@ -1726,6 +1775,7 @@ class LiteLLMResponsesTransformationHandler(CompletionTransformationBridge):
 
                     reasoning_content = None  # flush
                     pending_reasoning_items = ()  # flush
+                    pending_reasoning_texts = ()  # flush
                     index += 1
 
             elif isinstance(item, ResponseFunctionToolCall):
@@ -1760,8 +1810,14 @@ class LiteLLMResponsesTransformationHandler(CompletionTransformationBridge):
                 # Raw dict items (e.g., from GPT-5 Codex) and pydantic items matching no
                 # openai SDK class above: typed ResponseCustomToolCall and litellm's own
                 # GenericResponseOutputItem from the completion bridge both land here
-                raw_item = item if isinstance(item, dict) else item.model_dump()
-                if raw_item.get("type") in ("function_call", "custom_tool_call"):
+                raw_item = (
+                    cast("Mapping[str, object]", item)  # cast-ok: untyped Responses output item json
+                    if isinstance(item, dict)
+                    else item.model_dump()
+                )
+                if raw_item.get("type") == "reasoning":
+                    capture_reasoning(raw_item)
+                elif raw_item.get("type") in ("function_call", "custom_tool_call"):
                     # Tool calls accumulate into the single trailing tool_calls choice
                     # like the typed branches above; a choice per call would hide every
                     # call after choices[0] from chat clients
@@ -1772,7 +1828,11 @@ class LiteLLMResponsesTransformationHandler(CompletionTransformationBridge):
                 elif handle_raw_dict_callback is not None:
                     choice, index = handle_raw_dict_callback(item=raw_item, index=index)
                     if choice is not None:
+                        _apply_pending_reasoning(choice, reasoning_content, pending_reasoning_items)
                         choices.append(choice)
+                        reasoning_content = None
+                        pending_reasoning_items = ()
+                        pending_reasoning_texts = ()
             else:
                 pass  # don't fail request if item in list is not supported
 
