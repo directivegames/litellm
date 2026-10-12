@@ -8,9 +8,11 @@ on:
       - "rc/**"
       - "stable/**"
       - "lts/**"
+      - "directive/**"
   push:
     branches:
       - main
+      - "directive/**"
   workflow_dispatch:
 
 permissions:

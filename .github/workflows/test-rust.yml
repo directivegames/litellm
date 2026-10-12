@@ -13,6 +13,7 @@ on:
       - "rc/**"
       - "stable/**"
       - "lts/**"
+      - "directive/**"
     paths:
       - "litellm/rust/**"
       - "model_prices_and_context_window.json"
