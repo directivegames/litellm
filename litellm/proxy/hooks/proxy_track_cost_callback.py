@@ -29,6 +29,7 @@ from litellm.litellm_core_utils.core_helpers import (
     get_metadata_variable_name_from_kwargs,
     get_parent_otel_span_from_kwargs,
 )
+from litellm.litellm_core_utils.internal_call_metadata import is_unbilled_non_inference_call_from_params
 from litellm.litellm_core_utils.litellm_logging import (
     StandardLoggingPayloadSetup,
     UsageObservation,
@@ -321,6 +322,15 @@ def _redaction_opt_in_lifted_from_litellm_metadata(
     headers: Final = _OBJECT_MAPPING.validate_python(request_headers)
     opt_in_headers: Final = {name: headers[name] for name in MESSAGE_REDACTION_ENABLE_HEADERS if name in headers}
     return {"headers": opt_in_headers} if opt_in_headers else {}
+
+
+def _is_zero_response_cost(response_cost: object) -> bool:
+    if response_cost is None:
+        return True
+    try:
+        return float(response_cost) == 0.0
+    except (TypeError, ValueError):
+        return False
 
 
 def _proxy_spend_writer() -> DBSpendUpdateWriter:
@@ -1103,6 +1113,21 @@ class _ProxyDBLogger(CustomLogger):
                 allowance_adjusted_cost,
                 request_customer_cost_margin(_BATCH_CALLBACK_FIELDS.validate_python(metadata)),
             )
+            if (
+                not video_cost_poll
+                and is_unbilled_non_inference_call_from_params(
+                    kwargs.get("call_type"),
+                    litellm_params,
+                    completion_response,
+                )
+                and _is_zero_response_cost(response_cost)
+            ):
+                await _release_budget_reservation(budget_reservation=budget_reservation)
+                verbose_proxy_logger.debug(
+                    "Cost tracking - skipping spend log for unbilled call_type=%s",
+                    kwargs.get("call_type"),
+                )
+                return
             tags: Final = _get_request_tags_for_cost_tracking(
                 sl_object=sl_object,
                 metadata=metadata,
