@@ -233,7 +233,9 @@ pub fn decide(check: &Check) -> Decision {
             max_budget,
             team_id,
         } => {
-            if !over(spend, max_budget) {
+            // Fork: refuse once spend reaches the cap, as the key, member, project and organization
+            // caps do. Upstream refuses only above it, so a team with max_budget 0 could still call.
+            if !at_or_over(spend, max_budget) {
                 return Decision::Pass;
             }
             let label = format!("Team={}", py_str(team_id.as_deref()));

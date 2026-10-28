@@ -817,11 +817,6 @@
       ],
       "throttle_pct": null
     },
-    "team_max_passes_at_the_boundary": {
-      "alerts": [],
-      "error": null,
-      "throttle_pct": null
-    },
     "team_max_refuses_and_alerts": {
       "alerts": [
         [
@@ -869,6 +864,62 @@
           "message": [
             "builtins.str",
             "Budget has been exceeded! Team=team-checks Current cost: 10.5, Max budget: 10.0"
+          ],
+          "status_code": [
+            "builtins.int",
+            422
+          ]
+        }
+      ],
+      "throttle_pct": null
+    },
+    "team_max_refuses_at_the_boundary": {
+      "alerts": [
+        [
+          "team_budget",
+          {
+            "alert_emails": null,
+            "customer_id": null,
+            "event_group": "team",
+            "key_alias": null,
+            "max_budget": 10.0,
+            "max_budget_alert_emails": null,
+            "organization_id": null,
+            "projected_exceeded_date": null,
+            "projected_spend": null,
+            "soft_budget": null,
+            "spend": 10.0,
+            "team_alias": null,
+            "team_id": "team-checks",
+            "token": "hashed-checks",
+            "user_email": null,
+            "user_id": "user-checks"
+          }
+        ]
+      ],
+      "error": [
+        "litellm.exceptions.BudgetExceededError",
+        "Budget has been exceeded! Team=team-checks Current cost: 10.0, Max budget: 10.0",
+        {
+          "current_cost": [
+            "builtins.float",
+            10.0
+          ],
+          "entity_id": [
+            "builtins.str",
+            "team-checks"
+          ],
+          "entity_type": [
+            "builtins.str",
+            "team"
+          ],
+          "max_budget": [
+            "builtins.float",
+            10.0
+          ],
+          "message": [
+            "builtins.str",
+            "Budget has been exceeded! Team=team-checks Current cost: 10.0, Max budget: 10.0"
           ],
           "status_code": [
             "builtins.int",
