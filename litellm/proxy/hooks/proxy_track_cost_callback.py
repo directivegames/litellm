@@ -327,9 +327,11 @@ def _redaction_opt_in_lifted_from_litellm_metadata(
 def _is_zero_response_cost(response_cost: object) -> bool:
     if response_cost is None:
         return True
+    if isinstance(response_cost, bool) or not isinstance(response_cost, (int, float, str)):
+        return False
     try:
         return float(response_cost) == 0.0
-    except (TypeError, ValueError):
+    except ValueError:
         return False
 
 
@@ -1028,7 +1030,7 @@ class _ProxyDBLogger(CustomLogger):
         except Exception:  # noqa: BLE001  # one row's counter failure must not keep the other rows' counters from landing
             verbose_proxy_logger.exception("Failed to raise spend counters for a failure spend row")
 
-    async def _PROXY_track_cost_callback(
+    async def _PROXY_track_cost_callback(  # noqa: C901  # upstream's function, one branch past the limit with the fork's unbilled-call exit
         self,
         kwargs,  # kwargs to completion
         completion_response: (litellm.ModelResponse | object | None),  # response from completion
@@ -1116,8 +1118,8 @@ class _ProxyDBLogger(CustomLogger):
             if (
                 not video_cost_poll
                 and is_unbilled_non_inference_call_from_params(
-                    kwargs.get("call_type"),
-                    litellm_params,
+                    kwargs.get("call_type"),  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType]  # kwargs is a bare dict upstream
+                    litellm_params,  # pyright: ignore[reportUnknownArgumentType]  # litellm_params is a bare dict upstream
                     completion_response,
                 )
                 and _is_zero_response_cost(response_cost)
@@ -1125,7 +1127,7 @@ class _ProxyDBLogger(CustomLogger):
                 await _release_budget_reservation(budget_reservation=budget_reservation)
                 verbose_proxy_logger.debug(
                     "Cost tracking - skipping spend log for unbilled call_type=%s",
-                    kwargs.get("call_type"),
+                    kwargs.get("call_type"),  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType]  # kwargs is a bare dict upstream
                 )
                 return
             tags: Final = _get_request_tags_for_cost_tracking(

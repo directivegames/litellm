@@ -10,7 +10,7 @@ from functools import partial
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final, Protocol, cast, runtime_checkable
 
-from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
+from pydantic import BaseModel, Field, JsonValue, TypeAdapter, ValidationError
 from typing_extensions import ReadOnly, TypedDict
 
 import litellm
@@ -408,11 +408,18 @@ def _get_spend_logs_metadata(  # pyright: ignore[reportUnusedFunction]  # shared
 JOB_POLL_GUARDRAIL_COST_REQUEST_ID_SUFFIX: Final = "_guardrail_cost"
 
 
+class _VideoPollMetadata(BaseModel, frozen=True):
+    """Only the call-origin key of the request metadata; the rest is not copied."""
+
+    origin: object = Field(default=None, alias=INTERNAL_CALL_ORIGIN_METADATA_KEY)
+
+
 def _is_background_video_cost_poll(kwargs: Mapping[str, object]) -> bool:
-    metadata: Final = get_litellm_metadata_from_kwargs(dict(kwargs))
-    if not isinstance(metadata, Mapping):
+    metadata: Final[object] = get_litellm_metadata_from_kwargs(dict(kwargs))
+    try:
+        return _VideoPollMetadata.model_validate(metadata).origin == BACKGROUND_VIDEO_COST_POLL_CALL_ORIGIN
+    except ValidationError:
         return False
-    return metadata.get(INTERNAL_CALL_ORIGIN_METADATA_KEY) == BACKGROUND_VIDEO_COST_POLL_CALL_ORIGIN
 
 
 def _cost_row_request_id_suffix(call_type: str, metadata: Mapping[str, object], kwargs: Mapping[str, object]) -> str:
