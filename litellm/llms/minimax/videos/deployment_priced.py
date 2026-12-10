@@ -15,7 +15,6 @@ Upstream's MinimaxVideoConfig bills output seconds and input images at create. T
 - MiniMax's task id on the create spend row, and on the status answer the poller logs.
 """
 
-import math
 from collections.abc import Mapping
 from decimal import Decimal
 from types import MappingProxyType
@@ -26,7 +25,7 @@ from httpx._types import RequestFiles
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from litellm.exceptions import UnsupportedParamsError
-from litellm.llms.base_llm.videos.deployment_model_info import deployment_pricing_model_info
+from litellm.llms.base_llm.videos.deployment_model_info import deployment_pricing_model_info, finite_number
 from litellm.llms.custom_httpx.http_handler import HTTPHandler
 from litellm.llms.minimax.videos.transformation import MinimaxVideoConfig
 from litellm.types.router import GenericLiteLLMParams
@@ -90,7 +89,8 @@ def reference_video_items(content: object) -> tuple[object, ...]:
 
 def _rate(pricing: Mapping[str, object], key: str) -> Decimal | None:
     value: Final = pricing.get(key)
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+    rate: Final = finite_number(value)
+    if rate is None or rate < 0:
         return None
     return Decimal(str(value))
 
@@ -135,8 +135,10 @@ def _reference_video_cost(
     usage: Mapping[str, object] | None, resolution: str | None, pricing: Mapping[str, object]
 ) -> tuple[Decimal, str, Decimal] | None:
     """Dollars for the reference-video seconds MiniMax reports, with the rate key and rate that produced them."""
+    if not resolution:
+        return None
     seconds: Final = (usage or _EMPTY).get("input_seconds")
-    if isinstance(seconds, bool) or not isinstance(seconds, int) or seconds <= 0 or not resolution:
+    if isinstance(seconds, bool) or not isinstance(seconds, int) or seconds <= 0:
         return None
     key: Final = REFERENCE_VIDEO_RATE_KEY.format(resolution.strip().lower())
     rate: Final = _rate(pricing, key)

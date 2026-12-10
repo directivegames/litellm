@@ -10477,6 +10477,19 @@ def _get_model_cost_entry_for_provider_config(
     return {}
 
 
+def _fork_video_config(provider: LlmProviders) -> BaseVideoConfig | None:
+    """The fork's own video adapters, kept out of upstream's provider chain."""
+    if LlmProviders.BYTEPLUS == provider:
+        from litellm.llms.byteplus.videos.transformation import BytePlusVideoConfig
+
+        return BytePlusVideoConfig()
+    if LlmProviders.OPENROUTER == provider:
+        from litellm.llms.openrouter.videos.transformation import OpenRouterVideoConfig
+
+        return OpenRouterVideoConfig()
+    return None
+
+
 class ProviderConfigManager:
     # Dictionary mapping for O(1) provider lookup
     # Stores tuples of (factory_function, needs_model_parameter)
@@ -11985,15 +11998,7 @@ class ProviderConfigManager:
             from litellm.llms.volcengine.videos.transformation import VolcEngineVideoConfig
 
             return VolcEngineVideoConfig()
-        elif LlmProviders.BYTEPLUS == provider:
-            from litellm.llms.byteplus.videos.transformation import BytePlusVideoConfig
-
-            return BytePlusVideoConfig()
-        elif LlmProviders.OPENROUTER == provider:
-            from litellm.llms.openrouter.videos.transformation import OpenRouterVideoConfig
-
-            return OpenRouterVideoConfig()
-        return None
+        return _fork_video_config(provider)
 
     @staticmethod
     def get_custom_llm_handler(provider: str | None) -> CustomLLM | None:

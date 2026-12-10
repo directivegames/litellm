@@ -413,7 +413,7 @@ def _reported_cost(video: "VideoObject") -> float | None:
     usage: Final[object] = video.usage
     if not isinstance(usage, Mapping):
         return None
-    cost: Final[object] = cast("Mapping[str, object]", usage).get("provider_reported_cost_usd")  # cast-ok: SDK usage
+    cost: Final[object] = usage.get("provider_reported_cost_usd")
     if isinstance(cost, bool) or not isinstance(cost, (int, float)) or cost <= 0:
         return None
     return float(cost)

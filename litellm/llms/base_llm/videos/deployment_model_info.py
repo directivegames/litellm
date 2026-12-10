@@ -3,8 +3,11 @@
 Proxy model update strips custom rates from persisted model_info, so operators
 author them on litellm_params. Router spreads those params into each call; this
 helper merges nested model_info with the pricing fields on litellm_params.
+
+Names: deployment_pricing_model_info, finite_number.
 """
 
+import math
 from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Final
@@ -13,6 +16,14 @@ from pydantic import TypeAdapter, ValidationError
 
 from litellm.types.router import GenericLiteLLMParams
 from litellm.types.utils import CustomPricingLiteLLMParams
+
+
+def finite_number(value: object) -> float | None:
+    """A finite int or float as a float, else None. bool is an int subclass, and true/false is not a number here."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    return float(value)
+
 
 _PRICING_PREFIXES: Final = (
     "output_cost_per_second_",

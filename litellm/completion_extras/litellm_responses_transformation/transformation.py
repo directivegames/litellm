@@ -453,6 +453,38 @@ def _capture_reasoning_output_item(item: Mapping[str, object]) -> tuple[_BuiltRe
     return built, content_text or " ".join(part["text"] for part in built["summary"] if part.get("text"))
 
 
+def _reasoning_output_fields(item: object) -> Mapping[str, object] | None:
+    """A reasoning output item's fields: the typed SDK item, another pydantic item, or a raw dict such as GPT-5
+    Codex returns."""
+    match item:
+        case dict() if item.get("type") == "reasoning":
+            return cast("Mapping[str, object]", item)  # cast-ok: untyped Responses output item json
+        case BaseModel() if getattr(item, "type", None) == "reasoning":
+            return item.model_dump()
+        case _:
+            return None
+
+
+def _with_captured_reasoning(
+    item: Mapping[str, object],
+    pending_items: tuple[_BuiltReasoningItem, ...],
+    pending_content: str | None,
+    *,
+    keeps_earlier: bool,
+) -> tuple[tuple[_BuiltReasoningItem, ...], str | None]:
+    """The pending reasoning items and text once this reasoning output item is captured.
+
+    Earlier items are kept only when the caller replays every reasoning item; otherwise the
+    newest item replaces them, as upstream's typed branch does.
+    """
+    built, text = _capture_reasoning_output_item(item)
+    earlier_content: Final = pending_content if keeps_earlier else None
+    return (
+        (*(pending_items if keeps_earlier else ()), built),
+        " ".join(value for value in (earlier_content, text) if value),
+    )
+
+
 def _apply_pending_reasoning(
     choice: "Choices",
     reasoning_content: str | None,
@@ -1711,7 +1743,6 @@ class LiteLLMResponsesTransformationHandler(CompletionTransformationBridge):
         from openai.types.responses import (
             ResponseFunctionToolCall,
             ResponseOutputMessage,
-            ResponseReasoningItem,
         )
 
         try:
@@ -1727,15 +1758,7 @@ class LiteLLMResponsesTransformationHandler(CompletionTransformationBridge):
         index = 0
         reasoning_content: str | None = None
         pending_reasoning_items: tuple[_BuiltReasoningItem, ...] = ()
-        pending_reasoning_texts: tuple[str, ...] = ()
         keeps_earlier_reasoning: Final = replay_openai_history or keeps_every_reasoning_item
-
-        def capture_reasoning(raw: Mapping[str, object]) -> None:
-            nonlocal pending_reasoning_items, pending_reasoning_texts, reasoning_content
-            built, text = _capture_reasoning_output_item(raw)
-            pending_reasoning_items = (*(pending_reasoning_items if keeps_earlier_reasoning else ()), built)
-            pending_reasoning_texts = (*(pending_reasoning_texts if keeps_earlier_reasoning else ()), text)
-            reasoning_content = " ".join(value for value in pending_reasoning_texts if value)
 
         # Collect all tool calls to put them in a single choice
         # (Chat Completions API expects all tool calls in one message)
@@ -1743,8 +1766,14 @@ class LiteLLMResponsesTransformationHandler(CompletionTransformationBridge):
         tool_call_index = 0
 
         for item in output_items:
-            if isinstance(item, ResponseReasoningItem):
-                capture_reasoning(item.model_dump())
+            reasoning_output_item = _reasoning_output_fields(item)
+            if reasoning_output_item is not None:
+                pending_reasoning_items, reasoning_content = _with_captured_reasoning(
+                    reasoning_output_item,
+                    pending_reasoning_items,
+                    reasoning_content,
+                    keeps_earlier=keeps_earlier_reasoning,
+                )
 
             elif isinstance(item, ResponseOutputMessage):
                 for content in item.content:
@@ -1775,7 +1804,6 @@ class LiteLLMResponsesTransformationHandler(CompletionTransformationBridge):
 
                     reasoning_content = None  # flush
                     pending_reasoning_items = ()  # flush
-                    pending_reasoning_texts = ()  # flush
                     index += 1
 
             elif isinstance(item, ResponseFunctionToolCall):
@@ -1815,9 +1843,7 @@ class LiteLLMResponsesTransformationHandler(CompletionTransformationBridge):
                     if isinstance(item, dict)
                     else item.model_dump()
                 )
-                if raw_item.get("type") == "reasoning":
-                    capture_reasoning(raw_item)
-                elif raw_item.get("type") in ("function_call", "custom_tool_call"):
+                if raw_item.get("type") in ("function_call", "custom_tool_call"):
                     # Tool calls accumulate into the single trailing tool_calls choice
                     # like the typed branches above; a choice per call would hide every
                     # call after choices[0] from chat clients
@@ -1832,7 +1858,6 @@ class LiteLLMResponsesTransformationHandler(CompletionTransformationBridge):
                         choices.append(choice)
                         reasoning_content = None
                         pending_reasoning_items = ()
-                        pending_reasoning_texts = ()
             else:
                 pass  # don't fail request if item in list is not supported
 

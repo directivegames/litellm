@@ -6727,17 +6727,16 @@ def completion(
         if responses_api_model_info.get("mode") == "responses" and may_bridge_to_responses_api:
             from litellm.completion_extras import responses_api_bridge
 
-            optional_params, sent_summary = strip_reasoning_summary_aliases_from_optional_params(optional_params)
-            # Fork: an effort-only gpt-5 call bridged for its reasoning trace asks for a summary; an unrequested
-            # summary comes back empty.
-            rs_val: Final = (
-                BRIDGE_REASONING_SUMMARY
-                if sent_summary is None and BRIDGE_REASONING_SUMMARY_KEY in responses_api_model_info
-                else sent_summary
-            )
+            optional_params, rs_val = strip_reasoning_summary_aliases_from_optional_params(optional_params)
             bridge_optional_params: Final = _responses_bridge_optional_params(
                 optional_params,
-                rs_val,
+                # Fork: an effort-only gpt-5 call bridged for its reasoning trace asks for a summary; an
+                # unrequested summary comes back empty.
+                (
+                    BRIDGE_REASONING_SUMMARY
+                    if rs_val is None and BRIDGE_REASONING_SUMMARY_KEY in responses_api_model_info
+                    else rs_val
+                ),
                 resolved_reasoning_effort,
                 custom_llm_provider=custom_llm_provider,
                 model=model,

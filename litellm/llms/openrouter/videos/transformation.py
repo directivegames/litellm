@@ -24,6 +24,7 @@ from httpx._types import FileContent, RequestFiles
 from pydantic import TypeAdapter, ValidationError
 
 import litellm
+from litellm.llms.base_llm.videos.deployment_model_info import finite_number
 from litellm.llms.custom_httpx.http_handler import HTTPHandler
 from litellm.llms.openai.videos.transformation import OpenAIVideoConfig
 from litellm.secret_managers.main import get_secret_str
@@ -95,9 +96,8 @@ def _length_seconds(value: object) -> float | None:
             return _length_seconds(float(value))
         except ValueError:
             return None
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
-        return None
-    return float(value)
+    seconds: Final = finite_number(value)
+    return None if seconds is None or seconds <= 0 else seconds
 
 
 def _openrouter_billed_usage(
@@ -245,7 +245,7 @@ class OpenRouterVideoConfig(OpenAIVideoConfig):
         api_base: str,
         video_create_optional_request_params: dict[str, object],  # mutable-ok: BaseVideoConfig contract
         litellm_params: GenericLiteLLMParams,
-        headers: dict[str, str],  # mutable-ok: BaseVideoConfig contract
+        headers: dict[str, object],  # mutable-ok: OpenAIVideoConfig contract
     ) -> tuple[dict[str, object], RequestFiles, str]:  # mutable-ok: BaseVideoConfig contract
         params: Final = video_create_optional_request_params
         duration: Final = params.get("duration", params.get("seconds"))

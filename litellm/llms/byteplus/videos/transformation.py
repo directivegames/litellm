@@ -19,7 +19,6 @@ server-stored poll id, not from what the caller polls.
 """
 
 import asyncio
-import math
 from collections.abc import Mapping
 from decimal import Decimal
 from types import MappingProxyType
@@ -34,7 +33,7 @@ import litellm
 from litellm.exceptions import UnsupportedParamsError
 from litellm.litellm_core_utils.url_utils import encode_url_path_segment
 from litellm.llms.base_llm.chat.transformation import BaseLLMException
-from litellm.llms.base_llm.videos.deployment_model_info import deployment_pricing_model_info
+from litellm.llms.base_llm.videos.deployment_model_info import deployment_pricing_model_info, finite_number
 from litellm.llms.base_llm.videos.transformation import BaseVideoConfig
 from litellm.llms.custom_httpx.http_handler import (
     AsyncHTTPHandler,
@@ -172,7 +171,7 @@ def _is_video_item(item: object) -> bool:
 
 
 def seedance_input_kind(body: object) -> str | None:
-    """plain or video, from the create body. Nothing if the body has no content list."""
+    """The input kind, plain or video, from the create body. Nothing if the body has no content list."""
     content: Final = _fields(body).get("content")
     items: Final = _items(content)
     if not isinstance(content, list):
@@ -186,8 +185,8 @@ def seedance_rate(model_info: Mapping[str, object], kind: str, resolution: objec
         raise ValueError("BytePlus video needs a resolution to price the job.")
     key: Final = RATE_KEYS[kind].format(resolution.strip().lower())
     value: Final = model_info.get(key)
-    # bool is an int subclass; true/false is not a price.
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+    rate: Final = finite_number(value)
+    if rate is None or rate < 0:
         raise ValueError(f"BytePlus video needs model_info.{key} (dollars per token) on this deployment.")
     return Decimal(str(value))
 
@@ -257,7 +256,8 @@ def _https_url(value: object) -> str | None:
     if not isinstance(value, str) or not value:
         return None
     parsed: Final = urlparse(value)
-    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+    credentials: Final = parsed.username or parsed.password
+    if parsed.scheme != "https" or not parsed.hostname or credentials:
         return None
     return value
 
@@ -274,7 +274,7 @@ def _status_request_video_id(logging_obj: object, status_video_id: str) -> str:
 
 
 def _pricing_input_kind(logging_obj: object, status_video_id: str) -> str:
-    """plain or video for token pricing. Callers without a class suffix use plain."""
+    """The input kind, plain or video, for token pricing. Callers without a class suffix use plain."""
     _task_id, kind = split_rate_class(extract_original_video_id(_status_request_video_id(logging_obj, status_video_id)))
     return kind if kind is not None and kind in RATE_KEYS else "plain"
 

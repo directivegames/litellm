@@ -42,7 +42,7 @@ from typing import (
 from pydantic import ValidationError
 
 import litellm
-from litellm.llms.base_llm.videos.deployment_model_info import deployment_pricing_model_info
+from litellm.llms.base_llm.videos.deployment_model_info import deployment_pricing_model_info, finite_number
 from litellm.llms.byteplus.videos.transformation import RATE_KEYS, seedance_input_kind, seedance_rate
 from litellm.llms.minimax.videos.deployment_priced import (
     REFERENCE_VIDEO_LONGEST_SECONDS,
@@ -342,6 +342,7 @@ def _seconds(request_data: Mapping[str, object], longest: Decimal) -> Decimal:
 
 
 def _dollars(value: object) -> Decimal | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+    amount: Final = finite_number(value)
+    if amount is None or amount <= 0:
         return None
     return Decimal(str(value))
